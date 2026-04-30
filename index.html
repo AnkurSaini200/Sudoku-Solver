@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sudoku Solver</title>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:           #f5f4f0;
+      --surface:      #ffffff;
+      --border:       #d8d6d0;
+      --border-thick: #1a1a1a;
+      --text:         #1a1a1a;
+      --muted:        #999990;
+      --filled:       #2d6a4f;
+      --conflict:     #c0392b;
+      --cell:         52px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'IBM Plex Mono', monospace;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      padding: 40px 20px;
+    }
+
+    header { text-align: center; }
+    h1 { font-size: 13px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; }
+    .sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+
+    /* Board */
+    #board {
+      display: grid;
+      grid-template-columns: repeat(9, var(--cell));
+      grid-template-rows:    repeat(9, var(--cell));
+      border: 2px solid var(--border-thick);
+      background: var(--surface);
+    }
+
+    .cell { width: var(--cell); height: var(--cell); border: 1px solid var(--border); }
+    .cell[data-col="3"], .cell[data-col="6"] { border-left: 2px solid var(--border-thick); }
+    .cell[data-row="3"], .cell[data-row="6"] { border-top:  2px solid var(--border-thick); }
+
+    .cell input {
+      width: 100%; height: 100%;
+      border: none; outline: none; background: transparent;
+      text-align: center;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 18px; font-weight: 500;
+      color: var(--text);
+    }
+    .cell input:focus    { background: #eeecea; }
+    .cell.given input    { font-weight: 600; pointer-events: none; }
+    .cell.filled input   { color: var(--filled); }
+    .cell.conflict input { color: var(--conflict); }
+
+    /* Actions */
+    .actions { display: flex; gap: 8px; }
+
+    button {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 12px; font-weight: 500; letter-spacing: 0.05em;
+      padding: 10px 22px;
+      border: 1.5px solid var(--border-thick);
+      background: var(--surface); color: var(--text);
+      cursor: pointer; transition: background 0.1s, color 0.1s;
+    }
+    button:hover          { background: var(--text); color: var(--bg); }
+    button:disabled       { opacity: 0.3; cursor: not-allowed; }
+    button:disabled:hover { background: var(--surface); color: var(--text); }
+    button.ghost          { border-color: var(--border); color: var(--muted); }
+    button.ghost:hover    { background: var(--border-thick); color: var(--bg); border-color: var(--border-thick); }
+
+    /* Stats */
+    .stats { display: flex; gap: 20px; font-size: 11px; color: var(--muted); }
+    .stat span { color: var(--text); font-weight: 600; }
+
+    /* Presets */
+    .presets { display: flex; gap: 6px; align-items: center; }
+    .plabel  { font-size: 11px; color: var(--muted); }
+    button.p {
+      padding: 6px 12px; font-size: 11px;
+      border-color: var(--border); color: var(--muted);
+    }
+    button.p:hover { background: var(--text); color: var(--bg); border-color: var(--text); }
+
+    /* Status */
+    #status { font-size: 11px; color: var(--muted); height: 14px; }
+    #status.ok    { color: var(--filled); }
+    #status.error { color: var(--conflict); }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Sudoku Solver</h1>
+  <p class="sub">backtracking · C++ engine</p>
+</header>
+
+<div id="board"></div>
+
+<div class="actions">
+  <button id="btn-solve" onclick="solve()">Solve</button>
+  <button class="ghost" onclick="clearBoard()">Clear</button>
+</div>
+
+<div class="stats">
+  <div class="stat">steps <span id="s-steps">—</span></div>
+  <div class="stat">backtracks <span id="s-bt">—</span></div>
+  <div class="stat">time <span id="s-time">—</span>ms</div>
+</div>
+
+<div class="presets">
+  <span class="plabel">presets:</span>
+  <button class="p" onclick="loadPreset('easy')">easy</button>
+  <button class="p" onclick="loadPreset('medium')">medium</button>
+  <button class="p" onclick="loadPreset('hard')">hard</button>
+</div>
+
+<div id="status"></div>
+
+<script>
+const API = 'http://localhost:8080';
+
+const PRESETS = {
+  easy: [
+    [5,3,0,0,7,0,0,0,0],[6,0,0,1,9,5,0,0,0],[0,9,8,0,0,0,0,6,0],
+    [8,0,0,0,6,0,0,0,3],[4,0,0,8,0,3,0,0,1],[7,0,0,0,2,0,0,0,6],
+    [0,6,0,0,0,0,2,8,0],[0,0,0,4,1,9,0,0,5],[0,0,0,0,8,0,0,7,9]
+  ],
+  medium: [
+    [0,0,0,2,6,0,7,0,1],[6,8,0,0,7,0,0,9,0],[1,9,0,0,0,4,5,0,0],
+    [8,2,0,1,0,0,0,4,0],[0,0,4,6,0,2,9,0,0],[0,5,0,0,0,3,0,2,8],
+    [0,0,9,3,0,0,0,7,4],[0,4,0,0,5,0,0,3,6],[7,0,3,0,1,8,0,0,0]
+  ],
+  hard: [
+    [0,0,0,0,0,0,0,0,0],[0,0,0,0,0,3,0,8,5],[0,0,1,0,2,0,0,0,0],
+    [0,0,0,5,0,7,0,0,0],[0,0,4,0,0,0,1,0,0],[0,9,0,0,0,0,0,0,0],
+    [5,0,0,0,0,0,0,7,3],[0,0,2,0,1,0,0,0,0],[0,0,0,0,4,0,0,0,9]
+  ]
+};
+
+function initBoard() {
+  const board = document.getElementById('board');
+  board.innerHTML = '';
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.row = r; cell.dataset.col = c;
+      const inp = document.createElement('input');
+      inp.type = 'text'; inp.maxLength = 1;
+      inp.addEventListener('input', e => {
+        e.target.value = e.target.value.replace(/[^1-9]/g, '');
+        checkConflicts();
+      });
+      inp.addEventListener('keydown', arrowNav);
+      cell.appendChild(inp);
+      board.appendChild(cell);
+    }
+  }
+}
+
+function arrowNav(e) {
+  const dirs = { ArrowUp:[-1,0], ArrowDown:[1,0], ArrowLeft:[0,-1], ArrowRight:[0,1] };
+  if (!dirs[e.key]) return;
+  e.preventDefault();
+  const cell = e.target.parentElement;
+  const next = document.querySelector(
+    `.cell[data-row="${+cell.dataset.row + dirs[e.key][0]}"][data-col="${+cell.dataset.col + dirs[e.key][1]}"]`
+  );
+  if (next) next.querySelector('input').focus();
+}
+
+function getBoard() {
+  const b = Array.from({length:9}, () => Array(9).fill(0));
+  document.querySelectorAll('.cell').forEach(cell => {
+    const v = cell.querySelector('input').value;
+    if (v) b[+cell.dataset.row][+cell.dataset.col] = +v;
+  });
+  return b;
+}
+
+function loadPreset(name) {
+  resetStats(); setStatus('');
+  const p = PRESETS[name];
+  document.querySelectorAll('.cell').forEach(cell => {
+    const r = +cell.dataset.row, c = +cell.dataset.col;
+    const inp = cell.querySelector('input');
+    cell.className = 'cell'; inp.readOnly = false;
+    inp.value = p[r][c] || '';
+    if (p[r][c]) { cell.classList.add('given'); inp.readOnly = true; }
+  });
+}
+
+function clearBoard() {
+  resetStats(); setStatus('');
+  document.querySelectorAll('.cell').forEach(cell => {
+    cell.className = 'cell';
+    const inp = cell.querySelector('input');
+    inp.value = ''; inp.readOnly = false;
+  });
+}
+
+function checkConflicts() {
+  const b = getBoard();
+  document.querySelectorAll('.cell').forEach(cell => {
+    if (cell.classList.contains('given') || cell.classList.contains('filled')) return;
+    cell.classList.remove('conflict');
+    const r = +cell.dataset.row, c = +cell.dataset.col, v = b[r][c];
+    if (!v) return;
+    const t = b.map(row => [...row]); t[r][c] = 0;
+    let bad = false;
+    for (let j = 0; j < 9 && !bad; j++) if (t[r][j] === v) bad = true;
+    for (let i = 0; i < 9 && !bad; i++) if (t[i][c] === v) bad = true;
+    const br = r-r%3, bc = c-c%3;
+    for (let i = 0; i < 3 && !bad; i++)
+      for (let j = 0; j < 3 && !bad; j++)
+        if (t[br+i][bc+j] === v) bad = true;
+    if (bad) cell.classList.add('conflict');
+  });
+}
+
+async function solve() {
+  const board = getBoard();
+  const given = JSON.parse(JSON.stringify(board));
+  const btn = document.getElementById('btn-solve');
+  btn.disabled = true;
+  setStatus('solving...');
+  const t0 = performance.now();
+
+  try {
+    const res = await fetch(`${API}/solve-steps`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ board })
+    });
+    const data = await res.json();
+    const ms = Math.round(performance.now() - t0);
+
+    if (data.error) { setStatus(data.error, 'error'); return; }
+    if (!data.solved) { setStatus('no solution exists', 'error'); return; }
+
+    document.querySelectorAll('.cell').forEach(cell => {
+      const r = +cell.dataset.row, c = +cell.dataset.col;
+      const v = data.board[r][c];
+      if (given[r][c]) { cell.classList.add('given'); cell.querySelector('input').readOnly = true; }
+      else if (v) { cell.classList.add('filled'); cell.querySelector('input').value = v; }
+    });
+
+    const bt = data.steps.filter(s => s.backtrack).length;
+    document.getElementById('s-steps').textContent = data.steps.length.toLocaleString();
+    document.getElementById('s-bt').textContent = bt.toLocaleString();
+    document.getElementById('s-time').textContent = ms;
+    setStatus('solved', 'ok');
+
+  } catch {
+    setStatus('server offline — run ./sudoku-server first', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function setStatus(msg, type = '') {
+  const el = document.getElementById('status');
+  el.textContent = msg; el.className = type;
+}
+
+function resetStats() {
+  ['s-steps','s-bt','s-time'].forEach(id => document.getElementById(id).textContent = '—');
+}
+
+initBoard();
+loadPreset('easy');
+</script>
+</body>
+</html>
